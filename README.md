@@ -2,6 +2,8 @@
 
 A browser-based, real-time 3D AR gesture filter built with Three.js, WebGL, MediaPipe Tasks Vision, and Vite.
 
+**Live demo:** https://hand-gesture-liart.vercel.app
+
 ## What is included
 
 - Live camera preview with front/rear camera switching where the device exposes both cameras.
