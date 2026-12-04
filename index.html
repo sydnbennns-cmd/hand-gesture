@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#090916" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="manifest" href="/manifest.json" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>FANTASY AR · Gesture Studio</title>
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <a class="brand" href="#top" aria-label="Fantasy AR home">
+          <span class="brand-mark">✦</span>
+          <span><strong>FANTASY AR</strong><small>GESTURE STUDIO</small></span>
+        </a>
+        <div class="top-meta"><span class="live-dot"></span><span>REAL-TIME 3D ENGINE</span><span class="version">V1.0</span><button class="install-button" id="installButton" type="button" hidden>⤓ Install app</button></div>
+      </header>
+
+      <main class="workspace" id="top">
+        <section class="preview-column" aria-label="Live AR camera">
+          <div class="section-heading">
+            <div><p class="eyebrow">YOUR MAGIC MIRROR</p><h1>Gesture-powered <span>3D effects.</span></h1></div>
+            <div class="status-pill" id="cameraStatus"><i></i><span>CAMERA OFF</span></div>
+          </div>
+
+          <div class="stage-frame">
+            <div class="stage" id="stage">
+              <video id="cameraVideo" class="stage-layer" autoplay muted playsinline></video>
+              <video id="gestureOverlayVideo" class="stage-layer" muted playsinline style="display: none; object-fit: cover; opacity: 0.85; pointer-events: none; mix-blend-mode: screen; z-index: 1;"></video>
+              <canvas id="threeLayer" class="stage-layer three-layer" aria-hidden="true" style="z-index: 2;"></canvas>
+              <canvas id="personLayer" class="stage-layer person-layer" aria-hidden="true" style="z-index: 3;"></canvas>
+
+              <div class="stage-wash"></div>
+              <div class="stage-topline"><span class="camera-label"><b></b> LIVE CAMERA</span><span class="scene-label">FANTASY REALM / 01</span></div>
+              <div class="stage-center-message" id="stageMessage">
+                <div class="message-orb">✧</div>
+                <strong>Ready when you are</strong>
+                <span>Start camera to enter the fantasy realm.</span>
+              </div>
+              <div class="stage-bottomline">
+                <div class="detected-gesture"><span class="gesture-symbol" id="gestureSymbol">✧</span><span><small>DETECTED GESTURE</small><strong id="gestureName">Waiting for camera</strong></span></div>
+                <div class="fps-box"><strong id="fpsValue">--</strong><small>FPS</small></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="preview-actions">
+            <button class="primary-button" id="startButton"><span>▶</span> Start camera</button>
+            <button class="secondary-button" id="switchButton" disabled title="Switch camera"><span>↻</span> Flip camera</button>
+            <button class="icon-button" id="mirrorButton" aria-pressed="true" title="Toggle mirror view">◫</button>
+            <button class="icon-button" id="fullscreenButton" title="Fullscreen">⛶</button>
+          </div>
+          <p class="privacy-note"><span>◈</span> Camera frames are processed locally in your browser. Video is not uploaded to a server.</p>
+        </section>
+
+        <aside class="control-column" id="controlPanel">
+          <div class="sheet-grab" aria-hidden="true"><span></span></div>
+          <div class="sheet-head">
+            <div><p class="eyebrow">MAGIC CONTROL</p><strong>Effect & settings</strong></div>
+            <button class="sheet-close" id="sheetClose" type="button" aria-label="Close settings">✕</button>
+          </div>
+          <div class="panel-card effect-card">
+            <div class="panel-heading"><div><p class="eyebrow">MAGIC CONTROL</p><h2>Effect library</h2></div><span class="count-chip">08 EFFECTS</span></div>
+            <p class="panel-description">Each gesture awakens a different 3D effect behind your silhouette.</p>
+            <div class="effect-list">
+              <div class="effect-row"><span class="effect-icon pink">♡</span><span class="effect-copy"><strong>Heart bloom</strong><small>Two-hand heart gesture & video asset</small></span><span class="effect-state">AUTO</span></div>
+              <div class="effect-row"><span class="effect-icon violet">✧</span><span class="effect-copy"><strong>Finger-heart sparks</strong><small>Thumb + index pinch</small></span><span class="effect-state">AUTO</span></div>
+              <div class="effect-row"><span class="effect-icon cyan">◉</span><span class="effect-copy"><strong>Energy pulse</strong><small>Open palm</small></span><span class="effect-state">AUTO</span></div>
+              <div class="effect-row"><span class="effect-icon orange">✹</span><span class="effect-copy"><strong>Shockwave</strong><small>Closed fist</small></span><span class="effect-state">AUTO</span></div>
+              <div class="effect-row"><span class="effect-icon blue">✦</span><span class="effect-copy"><strong>Star butterflies</strong><small>Peace sign</small></span><span class="effect-state">AUTO</span></div>
+              <div class="effect-row"><span class="effect-icon purple">ϟ</span><span class="effect-copy"><strong>Arcane lightning</strong><small>Rock sign & video asset</small></span><span class="effect-state">AUTO</span></div>
+              <div class="effect-row"><span class="effect-icon gold">♛</span><span class="effect-copy"><strong>Golden blessing</strong><small>Thumbs up</small></span><span class="effect-state">AUTO</span></div>
+              <div class="effect-row"><span class="effect-icon red">👎</span><span class="effect-copy"><strong>Shadow curse</strong><small>Thumbs down & video asset</small></span><span class="effect-state">AUTO</span></div>
+            </div>
+          </div>
+
+          <div class="panel-card tuning-card">
+            <div class="panel-heading"><div><p class="eyebrow">FINE TUNING</p><h2>Magic settings</h2></div></div>
+            <label class="setting-label" for="intensityRange"><span>Particle intensity</span><strong id="intensityValue">75%</strong></label>
+            <input id="intensityRange" type="range" min="25" max="130" value="75" />
+            <label class="setting-label" for="qualitySelect"><span>Render quality</span></label>
+            <select id="qualitySelect"><option value="auto">Auto · recommended</option><option value="high">High · more detail</option><option value="balanced">Balanced · smoother</option></select>
+            <label class="toggle-row"><span><strong>3D depth & occlusion</strong><small>Keep effects behind your body</small></span><input id="occlusionToggle" type="checkbox" checked /><i></i></label>
+            <label class="toggle-row"><span><strong>Ambient sparkles</strong><small>Subtle floating particles</small></span><input id="ambientToggle" type="checkbox" checked /><i></i></label>
+          </div>
+
+          <div class="panel-card gesture-card">
+            <div class="panel-heading"><div><p class="eyebrow">QUICK GUIDE</p><h2>Try these gestures</h2></div></div>
+            <div class="gesture-chips">
+              <span>♡ Heart</span><span>🫰 Finger heart</span><span>✋ Open palm</span><span>✊ Fist</span><span>✌ Peace</span><span>🤘 Rock</span><span>👍 Thumbs up</span><span>👎 Thumbs down</span>
+            </div>
+            <p class="hint-text">Hold a gesture in view for a moment. Keep your hands visible and well-lit for more stable tracking.</p>
+          </div>
+
+          <div class="model-status" id="modelStatus"><span class="loader-dot"></span><span>AI models will load when camera starts.</span></div>
+        </aside>
+      </main>
+      <footer class="footer"><span>FANTASY AR STUDIO</span><span>THREE.JS × MEDIAPIPE × WEBGL</span><span>MADE FOR THE WEB</span></footer>
+    </div>
+
+    <div class="sheet-backdrop" id="sheetBackdrop" hidden></div>
+    <nav class="mobile-dock" aria-label="Camera controls">
+      <button class="dock-button dock-start" id="mobileStart" type="button"><span>▶</span> Start</button>
+      <button class="dock-button" id="mobileSwitch" type="button" disabled aria-label="Flip camera">↻</button>
+      <button class="dock-button" id="mobileMirror" type="button" aria-label="Mirror view">◫</button>
+      <button class="dock-button dock-settings" id="mobileSettings" type="button" aria-label="Settings">⚙</button>
+    </nav>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
