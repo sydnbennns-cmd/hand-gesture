@@ -48,9 +48,10 @@ let modelLoadPromise = null;
 let lastInferenceAt = 0;
 const isMobileDevice = window.matchMedia('(pointer: coarse)').matches
   || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
-let inferenceInterval = isMobileDevice ? 120 : 90;
+let inferenceInterval = isMobileDevice ? 150 : 90;
 const POSE_INTERVAL = isMobileDevice ? 320 : 200;
 const MAX_PARTICLES = isMobileDevice ? 240 : 520;
+let particleLimit = MAX_PARTICLES;
 let lastPoseAt = 0;
 let lastCompositeAt = 0;
 let pageVisible = !document.hidden;
@@ -278,13 +279,81 @@ const palette = {
   ambient: 0x8844ff,
 };
 
-const particles = [];
 const rings = [];
 const bolts = [];
 let lastEmissionAt = 0;
 let lastAmbientAt = 0;
 let lastWorldGesture = 'none';
 let ambientEnabled = true;
+
+// ---------------------------------
+// Instanced particles: one draw call per shape instead of one per particle.
+// ---------------------------------
+const PARTICLE_KINDS = ['heart', 'orb', 'star', 'diamond'];
+const particleMaterial = new THREE.MeshBasicMaterial({
+  color: 0xffffff,
+  transparent: true,
+  opacity: 1,
+  blending: THREE.AdditiveBlending,
+  depthWrite: false,
+  toneMapped: false,
+});
+const particlePools = {};
+const particleDummy = new THREE.Object3D();
+let particleCount = 0;
+for (const kind of PARTICLE_KINDS) {
+  const mesh = new THREE.InstancedMesh(sharedGeometry[kind], particleMaterial, MAX_PARTICLES);
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PARTICLES * 3), 3);
+  mesh.count = 0;
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 1;
+  particleGroup.add(mesh);
+  particlePools[kind] = { mesh, items: [] };
+}
+
+function writeParticleMatrix(mesh, index, particle) {
+  const progress = 1 - particle.life / particle.maxLife;
+  const fade = Math.min(1, particle.life / (particle.maxLife * 0.25));
+  const pulse = 1 + Math.sin(particle.wobble) * 0.08;
+  const scale = particle.baseScale * pulse * (0.82 + progress * 0.18) * fade;
+  particleDummy.position.set(particle.x, particle.y, particle.z);
+  particleDummy.rotation.set(particle.rx, particle.ry, particle.rz);
+  particleDummy.scale.setScalar(scale);
+  particleDummy.updateMatrix();
+  mesh.setMatrixAt(index, particleDummy.matrix);
+}
+
+function addParticle(kind, position, velocity, size = 0.2, color = 0xff8fd9, life = 2.3) {
+  if (particleCount >= particleLimit) return;
+  const pool = particlePools[kind] || particlePools.star;
+  const items = pool.items;
+  const item = {
+    x: position.x,
+    y: position.y,
+    z: position.z,
+    vx: velocity.x,
+    vy: velocity.y,
+    vz: velocity.z,
+    rx: Math.random() * 0.5,
+    ry: Math.random() * 0.5,
+    rz: Math.random() * Math.PI,
+    spinX: (Math.random() - 0.5) * 2.4,
+    spinY: (Math.random() - 0.5) * 2.4,
+    spinZ: (Math.random() - 0.5) * 2.4,
+    wobble: Math.random() * Math.PI * 2,
+    baseScale: size,
+    life,
+    maxLife: life,
+    color: new THREE.Color(color),
+  };
+  items.push(item);
+  const index = items.length - 1;
+  pool.mesh.setColorAt(index, item.color);
+  pool.mesh.count = items.length;
+  if (pool.mesh.instanceColor) pool.mesh.instanceColor.needsUpdate = true;
+  particleCount += 1;
+}
 
 function normToStage(point) {
   const videoWidth = el.video.videoWidth || 640;
@@ -311,44 +380,6 @@ function screenToWorld(point, z = 0) {
   const visibleHeight = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5)) * distance;
   const visibleWidth = visibleHeight * camera.aspect;
   return new THREE.Vector3((mapped.x - 0.5) * visibleWidth, (0.5 - mapped.y) * visibleHeight, z);
-}
-
-const particleMaterialCache = new Map();
-function getParticleMaterial(color) {
-  let material = particleMaterialCache.get(color);
-  if (!material) {
-    material = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 1,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false,
-    });
-    particleMaterialCache.set(color, material);
-  }
-  return material;
-}
-
-function addParticle(kind, position, velocity, size = 0.2, color = 0xff8fd9, life = 2.3) {
-  if (particles.length >= MAX_PARTICLES) return;
-  const geometry = sharedGeometry[kind] || sharedGeometry.star;
-  const material = getParticleMaterial(color);
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.position.copy(position);
-  mesh.scale.setScalar(size);
-  mesh.rotation.set(Math.random() * 0.5, Math.random() * 0.5, Math.random() * Math.PI);
-  mesh.renderOrder = 1;
-  particleGroup.add(mesh);
-  particles.push({
-    mesh,
-    velocity: velocity.clone(),
-    life,
-    maxLife: life,
-    spin: new THREE.Vector3((Math.random() - 0.5) * 2.4, (Math.random() - 0.5) * 2.4, (Math.random() - 0.5) * 2.4),
-    wobble: Math.random() * Math.PI * 2,
-    baseScale: size,
-  });
 }
 
 function addRing(position, color = 0xc19aff, size = 1, life = 1.1) {
@@ -498,23 +529,36 @@ const effectWorld = {
       addParticle('star', start, velocity, 0.025 + Math.random() * 0.035, palette.ambient, 2.2 + Math.random() * 2);
     }
 
-    for (let i = particles.length - 1; i >= 0; i -= 1) {
-      const particle = particles[i];
-      particle.life -= delta;
-      particle.mesh.position.addScaledVector(particle.velocity, delta);
-      particle.velocity.y -= delta * 0.12;
-      particle.mesh.rotation.x += particle.spin.x * delta;
-      particle.mesh.rotation.y += particle.spin.y * delta;
-      particle.mesh.rotation.z += particle.spin.z * delta;
-      particle.wobble += delta * 2.4;
-      const progress = 1 - particle.life / particle.maxLife;
-      const fade = Math.min(1, particle.life / (particle.maxLife * 0.25));
-      const pulse = 1 + Math.sin(particle.wobble) * 0.08;
-      particle.mesh.scale.setScalar(particle.baseScale * pulse * (0.82 + progress * 0.18) * fade);
-      if (particle.life <= 0) {
-        particleGroup.remove(particle.mesh);
-        particles.splice(i, 1);
+    for (const kind of PARTICLE_KINDS) {
+      const pool = particlePools[kind];
+      const items = pool.items;
+      const mesh = pool.mesh;
+      for (let i = items.length - 1; i >= 0; i -= 1) {
+        const particle = items[i];
+        particle.life -= delta;
+        particle.x += particle.vx * delta;
+        particle.y += particle.vy * delta;
+        particle.z += particle.vz * delta;
+        particle.vy -= delta * 0.12;
+        particle.rx += particle.spinX * delta;
+        particle.ry += particle.spinY * delta;
+        particle.rz += particle.spinZ * delta;
+        particle.wobble += delta * 2.4;
+        if (particle.life <= 0) {
+          const last = items.pop();
+          particleCount -= 1;
+          if (i < items.length) {
+            items[i] = last;
+            mesh.setColorAt(i, last.color);
+            writeParticleMatrix(mesh, i, last);
+            if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+          }
+          continue;
+        }
+        writeParticleMatrix(mesh, i, particle);
       }
+      mesh.count = items.length;
+      mesh.instanceMatrix.needsUpdate = true;
     }
 
     for (let i = rings.length - 1; i >= 0; i -= 1) {
@@ -586,6 +630,15 @@ function animate() {
     el.fpsValue.textContent = String(fps);
     fpsFrames = 0;
     fpsStartedAt = now;
+    if (isMobileDevice) {
+      if (fps < 35) {
+        particleLimit = 120;
+        inferenceInterval = Math.max(inferenceInterval, 190);
+      } else if (fps > 52) {
+        particleLimit = MAX_PARTICLES;
+        inferenceInterval = 150;
+      }
+    }
   }
 }
 animate.lastTime = performance.now();
@@ -704,42 +757,61 @@ function drawForegroundPerson() {
 // ---------------------------------
 // MediaPipe model and camera lifecycle
 // ---------------------------------
+let visionPromise = null;
+function getVisionRuntime() {
+  if (!visionPromise) visionPromise = FilesetResolver.forVisionTasks(WASM_URL);
+  return visionPromise;
+}
+
+async function loadHandModel() {
+  if (handLandmarker) return;
+  const vision = await getVisionRuntime();
+  handLandmarker = await HandLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: HAND_MODEL_URL },
+    runningMode: 'VIDEO',
+    numHands: 2,
+    minHandDetectionConfidence: 0.48,
+    minHandPresenceConfidence: 0.48,
+    minTrackingConfidence: 0.45,
+  });
+}
+
+async function loadPoseModel() {
+  if (poseLandmarker) return;
+  const vision = await getVisionRuntime();
+  poseLandmarker = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions: { modelAssetPath: POSE_MODEL_URL },
+    runningMode: 'VIDEO',
+    numPoses: 1,
+    outputSegmentationMasks: true,
+    minPoseDetectionConfidence: 0.42,
+    minPosePresenceConfidence: 0.42,
+    minTrackingConfidence: 0.4,
+  });
+}
+
 async function loadModels() {
   if (modelsReady) return;
   if (modelLoadPromise) return modelLoadPromise;
 
   modelLoadPromise = (async () => {
-    setModelStatus('Loading hand + body AI models…');
+    const wantsPose = el.occlusionToggle.checked;
+    setModelStatus(wantsPose ? 'Loading hand + body AI models…' : 'Loading hand tracking (performance mode)…');
     try {
-      const vision = await FilesetResolver.forVisionTasks(WASM_URL);
-
-      // Load each model independently. A pose/segmentation failure must not
-      // prevent hand gestures and 3D effects from running.
+      // Hand tracking always loads. Body segmentation is optional and only
+      // loaded when occlusion is enabled, because pose inference is the
+      // heaviest runtime cost on phones.
       const [handResult, poseResult] = await Promise.allSettled([
-        HandLandmarker.createFromOptions(vision, {
-          baseOptions: { modelAssetPath: HAND_MODEL_URL },
-          runningMode: 'VIDEO',
-          numHands: 2,
-          minHandDetectionConfidence: 0.48,
-          minHandPresenceConfidence: 0.48,
-          minTrackingConfidence: 0.45,
-        }),
-        PoseLandmarker.createFromOptions(vision, {
-          baseOptions: { modelAssetPath: POSE_MODEL_URL },
-          runningMode: 'VIDEO',
-          numPoses: 1,
-          outputSegmentationMasks: true,
-          minPoseDetectionConfidence: 0.42,
-          minPosePresenceConfidence: 0.42,
-          minTrackingConfidence: 0.4,
-        }),
+        loadHandModel(),
+        wantsPose ? loadPoseModel() : Promise.resolve(),
       ]);
 
-      if (handResult.status === 'fulfilled') handLandmarker = handResult.value;
-      else console.warn('Hand model failed to load:', handResult.reason);
-
-      if (poseResult.status === 'fulfilled') poseLandmarker = poseResult.value;
-      else console.warn('Pose model failed to load; continuing without body occlusion:', poseResult.reason);
+      if (handResult.status === 'rejected') {
+        console.warn('Hand model failed to load:', handResult.reason);
+      }
+      if (wantsPose && poseResult.status === 'rejected') {
+        console.warn('Pose model failed to load; continuing without body occlusion:', poseResult.reason);
+      }
 
       // Treat model loading as complete even if both downloads fail. The
       // camera and ambient 3D preview can still run and reveal the problem.
@@ -747,7 +819,9 @@ async function loadModels() {
       if (handLandmarker && poseLandmarker) {
         setModelStatus('AI models ready · hand tracking + body occlusion active', 'ready');
       } else if (handLandmarker) {
-        setModelStatus('Hand tracking ready · body occlusion unavailable; 3D effects still work', 'ready');
+        setModelStatus(wantsPose
+          ? 'Hand tracking ready · body occlusion unavailable; 3D effects still work'
+          : 'Hand tracking ready · performance mode (body occlusion off)', 'ready');
       } else if (poseLandmarker) {
         setModelStatus('Body tracking ready · hand gesture model unavailable', 'ready');
       } else {
@@ -934,11 +1008,26 @@ el.intensityRange.addEventListener('input', () => {
   el.intensityValue.textContent = `${el.intensityRange.value}%`;
 });
 el.qualitySelect.addEventListener('change', resizeStage);
-el.occlusionToggle.addEventListener('change', () => {
+el.occlusionToggle.addEventListener('change', async () => {
   // Toggling occlusion only controls the foreground cut-out. Never hide the
   // Three.js layer just because a segmentation mask is not available yet.
   el.personCanvas.style.opacity = el.occlusionToggle.checked && maskAvailable && cameraRunning ? '1' : '0';
   el.threeCanvas.style.opacity = cameraRunning ? '1' : '0';
+
+  // Load the pose/segmentation model on demand. On phones it is off by
+  // default so the heavier pose inference does not run unless requested.
+  if (el.occlusionToggle.checked && !poseLandmarker) {
+    try {
+      setModelStatus('Loading body segmentation…');
+      await loadPoseModel();
+      setModelStatus('Body occlusion active', 'ready');
+    } catch (error) {
+      console.warn('Pose model failed to load:', error);
+      el.occlusionToggle.checked = false;
+      el.personCanvas.style.opacity = '0';
+      setModelStatus('Body occlusion unavailable · effects still work', 'error');
+    }
+  }
 });
 el.ambientToggle.addEventListener('change', () => { ambientEnabled = el.ambientToggle.checked; });
 
@@ -997,6 +1086,15 @@ document.addEventListener('visibilitychange', () => {
 });
 resizeStage();
 el.stage.classList.add('mirrored');
+
+// Phones default to a lighter profile: body segmentation and ambient
+// particles can be enabled from settings when the device can handle them.
+if (isMobileDevice) {
+  el.occlusionToggle.checked = false;
+  el.ambientToggle.checked = false;
+  ambientEnabled = false;
+  el.personCanvas.style.opacity = '0';
+}
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
