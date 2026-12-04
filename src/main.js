@@ -46,7 +46,14 @@ let cameraRunning = false;
 let modelsReady = false;
 let modelLoadPromise = null;
 let lastInferenceAt = 0;
-let inferenceInterval = 90;
+const isMobileDevice = window.matchMedia('(pointer: coarse)').matches
+  || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+let inferenceInterval = isMobileDevice ? 120 : 90;
+const POSE_INTERVAL = isMobileDevice ? 320 : 200;
+const MAX_PARTICLES = isMobileDevice ? 240 : 520;
+let lastPoseAt = 0;
+let lastCompositeAt = 0;
+let pageVisible = !document.hidden;
 let lastVideoTime = -1;
 let lastMask = null;
 let maskAvailable = false;
@@ -205,7 +212,7 @@ camera.position.set(0, 0, 9);
 const renderer = new THREE.WebGLRenderer({
   canvas: el.threeCanvas,
   alpha: true,
-  antialias: true,
+  antialias: !isMobileDevice,
   powerPreference: 'high-performance',
   premultipliedAlpha: false,
 });
@@ -306,20 +313,27 @@ function screenToWorld(point, z = 0) {
   return new THREE.Vector3((mapped.x - 0.5) * visibleWidth, (0.5 - mapped.y) * visibleHeight, z);
 }
 
+const particleMaterialCache = new Map();
+function getParticleMaterial(color) {
+  let material = particleMaterialCache.get(color);
+  if (!material) {
+    material = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: 1,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    particleMaterialCache.set(color, material);
+  }
+  return material;
+}
+
 function addParticle(kind, position, velocity, size = 0.2, color = 0xff8fd9, life = 2.3) {
-  if (particles.length > 700) return;
+  if (particles.length >= MAX_PARTICLES) return;
   const geometry = sharedGeometry[kind] || sharedGeometry.star;
-  const material = new THREE.MeshPhysicalMaterial({
-    color,
-    emissive: color,
-    emissiveIntensity: 4.5,
-    metalness: 0.6,
-    roughness: 0.1,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.1,
-    transparent: true,
-    opacity: 1,
-  });
+  const material = getParticleMaterial(color);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.position.copy(position);
   mesh.scale.setScalar(size);
@@ -496,11 +510,9 @@ const effectWorld = {
       const progress = 1 - particle.life / particle.maxLife;
       const fade = Math.min(1, particle.life / (particle.maxLife * 0.25));
       const pulse = 1 + Math.sin(particle.wobble) * 0.08;
-      particle.mesh.scale.setScalar(particle.baseScale * pulse * (0.82 + progress * 0.18));
-      particle.mesh.material.opacity = fade;
+      particle.mesh.scale.setScalar(particle.baseScale * pulse * (0.82 + progress * 0.18) * fade);
       if (particle.life <= 0) {
         particleGroup.remove(particle.mesh);
-        particle.mesh.material.dispose();
         particles.splice(i, 1);
       }
     }
@@ -545,13 +557,24 @@ function animate() {
   const delta = Math.min(0.04, Math.max(0.001, (now - animate.lastTime) / 1000 || 0.016));
   animate.lastTime = now;
 
+  if (!pageVisible) {
+    fpsFrames = 0;
+    fpsStartedAt = now;
+    return;
+  }
+
   if (cameraRunning && el.video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
     if (now - lastInferenceAt >= inferenceInterval && el.video.currentTime !== lastVideoTime) {
       lastInferenceAt = now;
       lastVideoTime = el.video.currentTime;
       runInference(now);
     }
-    drawForegroundPerson();
+    // Full-frame foreground compositing is expensive; 30fps is visually enough
+    // because the segmentation mask itself only refreshes a few times a second.
+    if (now - lastCompositeAt >= 33) {
+      lastCompositeAt = now;
+      drawForegroundPerson();
+    }
   }
 
   effectWorld.update(now, delta);
@@ -587,12 +610,13 @@ function runInference(timestamp) {
     }
   }
 
-  if (poseLandmarker) {
+  if (poseLandmarker && timestamp - lastPoseAt >= POSE_INTERVAL) {
+    lastPoseAt = timestamp;
     try {
       const poseResult = poseLandmarker.detectForVideo(el.video, timestamp);
       const mask = poseResult.segmentationMasks?.[0] || null;
       if (mask) {
-        const values = new Float32Array(mask.getAsFloat32Array());
+        const values = mask.getAsFloat32Array();
         lastMask = { width: mask.width, height: mask.height, values };
         updateMaskCanvas(lastMask);
         maskAvailable = true;
@@ -640,22 +664,29 @@ function drawCover(context, source, sourceWidth, sourceHeight, width, height) {
   context.drawImage(source, sx, sy, sw, sh, 0, 0, width, height);
 }
 
+let maskImageData = null;
 function updateMaskCanvas(maskData) {
   const { width, height, values } = maskData;
   if (maskCanvas.width !== width || maskCanvas.height !== height) {
     maskCanvas.width = width;
     maskCanvas.height = height;
+    maskImageData = null;
   }
-  const imageData = maskContext.createImageData(width, height);
-  const data = imageData.data;
+  if (!maskImageData) {
+    maskImageData = maskContext.createImageData(width, height);
+    const init = maskImageData.data;
+    for (let i = 0; i < init.length; i += 4) {
+      init[i] = 255;
+      init[i + 1] = 255;
+      init[i + 2] = 255;
+      init[i + 3] = 255;
+    }
+  }
+  const data = maskImageData.data;
   for (let i = 0; i < values.length; i += 1) {
-    const pixel = i * 4;
-    data[pixel] = 255;
-    data[pixel + 1] = 255;
-    data[pixel + 2] = 255;
-    data[pixel + 3] = Math.round(smoothstep(0.35, 0.72, values[i]) * 255);
+    data[i * 4 + 3] = Math.round(smoothstep(0.35, 0.72, values[i]) * 255);
   }
-  maskContext.putImageData(imageData, 0, 0);
+  maskContext.putImageData(maskImageData, 0, 0);
 }
 
 function drawForegroundPerson() {
@@ -754,8 +785,8 @@ async function startCamera() {
       audio: false,
       video: {
         facingMode: { ideal: cameraFacing },
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        width: { ideal: isMobileDevice ? 960 : 1280 },
+        height: { ideal: isMobileDevice ? 540 : 720 },
         frameRate: { ideal: 30, max: 30 },
       },
     });
@@ -875,9 +906,9 @@ function resizeStage() {
 }
 
 function getQualityPixelRatio() {
-  if (el.qualitySelect.value === 'high') return 2;
+  if (el.qualitySelect.value === 'high') return isMobileDevice ? 1.5 : 2;
   if (el.qualitySelect.value === 'balanced') return 1;
-  return 1.5;
+  return isMobileDevice ? 1 : 1.5;
 }
 
 // ---------------------------------
@@ -960,6 +991,10 @@ window.addEventListener('appinstalled', () => {
 const resizeObserver = new ResizeObserver(resizeStage);
 resizeObserver.observe(el.stage);
 window.addEventListener('orientationchange', () => setTimeout(resizeStage, 250));
+document.addEventListener('visibilitychange', () => {
+  pageVisible = !document.hidden;
+  if (pageVisible) animate.lastTime = performance.now();
+});
 resizeStage();
 el.stage.classList.add('mirrored');
 
